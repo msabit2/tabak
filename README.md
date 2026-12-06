@@ -9,7 +9,20 @@ Bütçeni, marketini, hedef kilonu, gün düzenini ve diyetini alır. Karşılı
 
 Kilo ve öğün takibini yapar, tartı trendine göre kaloriyi ayarlar.
 
-## Çalıştırma
+## Canlı adres (iPhone dahil)
+
+**https://msabit2.github.io/tabak/**
+
+iPhone'da:
+1. Safari'de adresi aç.
+2. Paylaş → **Ana Ekrana Ekle**.
+3. Tabak'ı ana ekrandaki simgeden aç.
+
+Bildirimler için Profil → Hatırlatmalar'ı ana ekrandaki uygulamadan aç; bildirimler yalnızca uygulama açıkken gelir. Veriler (tartılar, kayıtlar, Gemini anahtarı) yalnızca o cihazın tarayıcısında durur, sunucuya gitmez. Mac'ten taşımak için Profil → Yedeği indir, AirDrop ile telefona gönder, sonra telefonda Profil → Yedekten yükle.
+
+Kodu güncelledikten sonra `git push` yeterli; GitHub Pages 1-2 dakikada yeni sürümü yayınlar.
+
+## Bilgisayarda çalıştırma
 
 ```bash
 node serve.js
