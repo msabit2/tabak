@@ -495,7 +495,7 @@
       if (ui.prep.i > 6 && ui.prep.result) {
         clearInterval(tick);
         const w = ui.prep.result;
-        const aiInfo = { ai: ui.prep.ai, count: 0, err: ui.prep.aiErr };
+        const aiInfo = { ai: ui.prep.ai, count: 0, err: ui.prep.aiErr, model: Gemini.lastModel || S.ai.model };
         ui.prep = null;
         if (w.error) { toast(w.error); render(); return; }
         S.profile = profile;
@@ -524,7 +524,7 @@
       <div class="stack-lg">
         <div class="hero stack">${brand()}<h1>Haftan hazır. 🎉</h1>
           <p class="muted">${sm.distinct} yemek, ${meals} ana öğün${snacks ? ` + ${snacks} ara öğün` : ''}, yaklaşık ${Math.max(1, Math.round(sm.minutes / 60))} saat mutfak. ${esc(storeName(S.profile.store))} fiyatlarıyla.</p>
-          ${S.plan.ai && S.plan.ai.ai === 'ok' ? `<p class="small"><span class="badge ai">✨ ${esc(S.ai.model)}</span> Bu haftanın ${S.plan.ai.count} yemeğini Gemini senin için yazdı; porsiyon, protein ve fiyat hesapları Tabak'ta yapıldı.</p>` : ''}
+          ${S.plan.ai && S.plan.ai.ai === 'ok' ? `<p class="small"><span class="badge ai">✨ ${esc(S.plan.ai.model || S.ai.model)}</span> Bu haftanın ${S.plan.ai.count} yemeğini Gemini senin için yazdı; porsiyon, protein ve fiyat hesapları Tabak'ta yapıldı.</p>` : ''}
           ${S.plan.ai && S.plan.ai.ai === 'fail' ? `<p class="small muted">Gemini'ye ulaşılamadı (${esc(S.plan.ai.err)}); plan hazır tariflerle oluşturuldu.</p>` : ''}</div>
         <div class="card">
           ${S.plan.days.map((d, i) => { const c = sm.checks[i]; return `<div class="reveal-day" style="animation-delay:${i * 70}ms"><div><b>${dayLabel(i, true)}</b><p class="small muted num">${r0(c.t.p)} g protein · ${r0(c.t.kcal)} kcal</p></div><span class="badge ${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓ hedefte' : '! ' + r0(c.pGap) + ' g eksik'}</span></div>`; }).join('')}

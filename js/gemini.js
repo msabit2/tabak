@@ -5,6 +5,53 @@ const DEFAULT_MODEL = 'gemini-4-hydrogen';
 const Gemini = (() => {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
+  // Google tarafındaki geçici yoğunluk (503/500/502/504) ya da anlık hız sınırı (429) için:
+  // aynı modeli birkaç saniye arayla 3 kez dene, olmazsa anahtarın erişebildiği başka bir Gemini modeline geç.
+  const api = { lastModel: null };
+  const RETRY = [500, 502, 503, 504, 429];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let modelCache = null;
+  async function fallbacks(key, model) {
+    try { modelCache = modelCache || (await listModels(key)); } catch { return []; }
+    const bad = /embed|image|tts|audio|live|vision|aqa|learnlm|gemma|robotics|computer|exp-\d|preview-\d{2}-\d{2}/;
+    return modelCache.filter((m) => m !== model && /^gemini/.test(m) && !bad.test(m))
+      .sort((a, b) => (/flash/.test(b) - /flash/.test(a)) || (/lite/.test(a) - /lite/.test(b)) || b.localeCompare(a))
+      .slice(0, 2);
+  }
+  async function post(key, model, body) {
+    const res = await fetch(BASE + encodeURIComponent(model) + ':generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  }
+  function errOf(res, data) {
+    const msg = (data.error && data.error.message) || res.statusText;
+    if (res.status === 503) return new Error('Gemini şu an çok yoğun (Google tarafında geçici sorun, 503). Birkaç dakika sonra tekrar dene.');
+    if (res.status === 429) return new Error('Gemini kullanım sınırına takıldın (429). Biraz bekleyip tekrar dene; ücretsiz anahtarda dakikalık/günlük sınır var.');
+    return new Error('Gemini hatası (' + res.status + '): ' + msg);
+  }
+  async function send(key, model, body) {
+    let last;
+    for (let i = 0; i < 3; i++) {
+      const { res, data } = await post(key, model, body);
+      if (res.ok) { api.lastModel = model; return data; }
+      last = { res, data };
+      if (!RETRY.includes(res.status)) throw errOf(res, data);
+      if (i < 2) await sleep(i === 0 ? 1500 : 4000);
+    }
+    if (last.res.status !== 429) {
+      for (const alt of await fallbacks(key, model)) {
+        const { res, data } = await post(key, alt, body);
+        if (res.ok) { api.lastModel = alt; return data; }
+        if (!RETRY.includes(res.status)) break;
+      }
+    }
+    throw errOf(last.res, last.data);
+  }
+
   async function call({ key, model, system, contents, schema, temperature = 0.8, tools, withSources }) {
     if (!key) throw new Error('Gemini API anahtarı girilmemiş. Profil → Yapay zekâ bölümünden ekleyebilirsin.');
     const body = {
@@ -17,16 +64,7 @@ const Gemini = (() => {
       body.generationConfig.responseMimeType = 'application/json';
       body.generationConfig.responseSchema = schema;
     }
-    const res = await fetch(BASE + encodeURIComponent(model || DEFAULT_MODEL) + ':generateContent', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = (data.error && data.error.message) || res.statusText;
-      throw new Error('Gemini hatası (' + res.status + '): ' + msg);
-    }
+    const data = await send(key, model || DEFAULT_MODEL, body);
     const cand = data.candidates && data.candidates[0];
     const text = cand && cand.content && cand.content.parts ? cand.content.parts.map((p) => p.text || '').join('') : '';
     if (!text) throw new Error('Gemini boş yanıt döndü' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '') + '.');
@@ -236,5 +274,6 @@ const Gemini = (() => {
     return call({ key, model, system, contents, temperature: 0.7 });
   }
 
-  return { call, generateRecipes, generateWeekMenu, listModels, chat, estimateFood, verifyData };
+  Object.assign(api, { call, generateRecipes, generateWeekMenu, listModels, chat, estimateFood, verifyData });
+  return api;
 })();
