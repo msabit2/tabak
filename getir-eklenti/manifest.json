@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Tabak → Getir Sepet",
+  "version": "1.3.0",
+  "description": "Tabak'ta seçtiğin eksik malzemeleri, giriş yaptığın getir.com sekmesinde arayıp sepete ekler. Sipariş vermez.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Tabak → Getir Sepet",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://getir.com/*",
+        "https://www.getir.com/*"
+      ],
+      "js": [
+        "getir.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "tabak.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}
