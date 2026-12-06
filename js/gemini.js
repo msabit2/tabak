@@ -11,12 +11,20 @@ const Gemini = (() => {
   const RETRY = [500, 502, 503, 504, 429];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let modelCache = null;
+  // Model adından sürüm: gemini-3.5-flash → 3.5, gemini-4-hydrogen → 4
+  const verOf = (m) => { const x = String(m).match(/^gemini-(\d+(?:\.\d+)?)/); return x ? parseFloat(x[1]) : 0; };
+  const tierOf = (m) => (/-pro\b|-ultra\b/.test(m) ? 3 : /-lite\b|-nano\b|-8b\b/.test(m) ? 1 : 2);
+  // Yedek adaylar: yalnızca yeni nesil (seçili modelin en fazla 1 sürüm altı), metin üreten, güçlü modeller.
+  // Sıra: en yeni sürüm → güçlü sınıf (pro > flash > lite) → kararlı sürüm (preview/exp değil).
   async function fallbacks(key, model) {
     try { modelCache = modelCache || (await listModels(key)); } catch { return []; }
-    const bad = /embed|image|tts|audio|live|vision|aqa|learnlm|gemma|robotics|computer|exp-\d|preview-\d{2}-\d{2}/;
-    return modelCache.filter((m) => m !== model && /^gemini/.test(m) && !bad.test(m))
-      .sort((a, b) => (/flash/.test(b) - /flash/.test(a)) || (/lite/.test(a) - /lite/.test(b)) || b.localeCompare(a))
-      .slice(0, 2);
+    const bad = /embed|image|tts|audio|live|vision|aqa|learnlm|gemma|robotics|computer-use|native|thinking-exp|-8b\b|nano/;
+    const all = modelCache.filter((m) => /^gemini-\d/.test(m) && !bad.test(m));
+    const newest = Math.max(0, ...all.map(verOf));
+    const floor = Math.max(verOf(model) || newest, newest) - 1;
+    return all.filter((m) => m !== model && verOf(m) >= floor && tierOf(m) >= 2)
+      .sort((a, b) => verOf(b) - verOf(a) || tierOf(b) - tierOf(a) || (/preview|exp/.test(a) - /preview|exp/.test(b)) || a.length - b.length)
+      .slice(0, 4);
   }
   async function post(key, model, body) {
     const res = await fetch(BASE + encodeURIComponent(model) + ':generateContent', {
@@ -29,27 +37,37 @@ const Gemini = (() => {
   }
   function errOf(res, data) {
     const msg = (data.error && data.error.message) || res.statusText;
-    if (res.status === 503) return new Error('Gemini şu an çok yoğun (Google tarafında geçici sorun, 503). Birkaç dakika sonra tekrar dene.');
+    if (res.status === 503) return new Error('Gemini modelleri şu an çok yoğun (Google tarafında geçici sorun, 503).');
+    if (res.status === 404) return new Error('Seçili model bulunamadı (404): ' + msg);
     if (res.status === 429) return new Error('Gemini kullanım sınırına takıldın (429). Biraz bekleyip tekrar dene; ücretsiz anahtarda dakikalık/günlük sınır var.');
     return new Error('Gemini hatası (' + res.status + '): ' + msg);
   }
+  // Önce seçili model (3 deneme), sonra yeni ve güçlü yedekler (her biri 2 deneme). Tümü olmazsa hata.
   async function send(key, model, body) {
+    const tried = [];
     let last;
-    for (let i = 0; i < 3; i++) {
-      const { res, data } = await post(key, model, body);
-      if (res.ok) { api.lastModel = model; return data; }
-      last = { res, data };
-      if (!RETRY.includes(res.status)) throw errOf(res, data);
-      if (i < 2) await sleep(i === 0 ? 1500 : 4000);
-    }
-    if (last.res.status !== 429) {
+    const attempt = async (m, times) => {
+      for (let i = 0; i < times; i++) {
+        const { res, data } = await post(key, m, body);
+        if (res.ok) { api.lastModel = m; api.tried = tried.concat(m); return data; }
+        last = { res, data };
+        if (!RETRY.includes(res.status) || res.status === 429) return null;
+        if (i < times - 1) await sleep(i === 0 ? 1500 : 4000);
+      }
+      return null;
+    };
+    let data = await attempt(model, 3); tried.push(model);
+    if (data) return data;
+    // Kota (429) ya da geçersiz anahtar (400/401/403) tüm modellerde aynıdır; yalnızca yoğunluk/bulunamadı durumunda başka modele geç
+    if ([500, 502, 503, 504, 404].includes(last.res.status)) {
       for (const alt of await fallbacks(key, model)) {
-        const { res, data } = await post(key, alt, body);
-        if (res.ok) { api.lastModel = alt; return data; }
-        if (!RETRY.includes(res.status)) break;
+        data = await attempt(alt, 2); tried.push(alt);
+        if (data) return data;
+        if (![500, 502, 503, 504, 404].includes(last.res.status)) break;
       }
     }
-    throw errOf(last.res, last.data);
+    api.tried = tried;
+    const e = errOf(last.res, last.data); e.tried = tried; throw e;
   }
 
   async function call({ key, model, system, contents, schema, temperature = 0.8, tools, withSources }) {

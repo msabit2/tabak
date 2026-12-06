@@ -458,6 +458,21 @@
     ];
     if (ui.prep.useAI) items.push(['✨ Gemini menüyü yazıyor', ui.prep.ai === 'ok' ? ui.prep.aiCount + ' tarif' : ui.prep.ai === 'fail' ? 'ulaşılamadı' : S.ai.model]);
     const i = ui.prep.i;
+    if (ui.prep.ai === 'fail' && !ui.prep.result) {
+      const tr = ui.prep.tried || [];
+      return `<div class="prep">
+        <div>${brand()}</div>
+        <div class="card warn stack">
+          <h2>Gemini şu an yanıt vermiyor</h2>
+          <p class="small">${esc(ui.prep.aiErr)}</p>
+          ${tr.length ? `<p class="small muted">Denenen modeller: ${tr.map((m) => `<b>${esc(m)}</b>`).join(', ')}${tr.length === 1 ? ' (anahtarınla erişilebilen yeni nesil başka model bulunamadı)' : ''}.</p>` : ''}
+          <p class="small muted">Google tarafındaki yoğunluk genelde birkaç dakikada geçer.</p>
+        </div>
+        <button class="btn primary block" data-a="prep-retry">↻ Tekrar dene</button>
+        <button class="btn ghost block" data-a="prep-local">Bu hafta Tabak'ın hazır tarifleriyle devam et</button>
+        <button class="link-btn small" data-a="prep-cancel">Vazgeç</button>
+      </div>`;
+    }
     return `<div class="prep">
       <div>${brand()}</div>
       <div><h1 style="font-size:24px">Haftan hazırlanıyor</h1><p class="small muted" style="margin-top:6px">Hedeflerini, yemek tercihlerini ve bütçeni bir araya getiriyoruz.</p></div>
@@ -472,12 +487,13 @@
     if (cw) profile.weight = Math.round(cw * 10) / 10;
     if (!profile.fitStart) profile.fitStart = nextStartDate(profile.startDay);
     if (!S.goalStart) S.goalStart = { kg: profile.weight, d: todayISO() };
-    const useAI = !!S.ai.key && profile.aiPlan !== false && profile.useAI !== false;
-    ui.prep = { i: 0, profile, result: null, useAI, ai: useAI ? 'pending' : 'off', aiCount: 0, aiErr: '' };
+    const useAI = !!S.ai.key && profile.aiPlan !== false && profile.useAI !== false && !profile._noAI;
+    delete profile._noAI; // yalnızca bu hafta için
+    ui.prep = { i: 0, profile, next, result: null, useAI, ai: useAI ? 'pending' : 'off', aiCount: 0, aiErr: '', tried: [] };
     render();
     const build = (boost) => { ui.prep.result = Planner.generateWeek({ ...profile, _boost: boost }); };
     if (useAI) {
-      const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Gemini 90 saniyede yanıt vermedi.')), 90000));
+      const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Gemini 4 dakikada yanıt vermedi.')), 240000));
       Promise.race([Gemini.generateWeekMenu({ key: S.ai.key, model: S.ai.model, profile, targets: Planner.targets(profile) }), timeout])
         .then((recs) => {
           if (!ui.prep) return;
@@ -487,10 +503,12 @@
           ui.prep.ai = 'ok'; ui.prep.aiCount = recs.length; ui.prep.aiIds = recs.map((r) => r.id);
           build(ui.prep.aiIds);
         })
-        .catch((e) => { if (!ui.prep) return; ui.prep.ai = 'fail'; ui.prep.aiErr = e.message; build([]); });
+        // Gemini hiçbir modelden yanıt vermediyse kendi kendine yerel plana geçme: kullanıcıya sor
+        .catch((e) => { if (!ui.prep) return; ui.prep.ai = 'fail'; ui.prep.aiErr = e.message; ui.prep.tried = e.tried || Gemini.tried || []; render(); });
     } else setTimeout(() => build([]), 60);
     const tick = setInterval(() => {
       if (!ui.prep) return clearInterval(tick);
+      if (ui.prep.ai === 'fail' && !ui.prep.result) { clearInterval(tick); render(); return; }
       ui.prep.i++;
       if (ui.prep.i > 6 && ui.prep.result) {
         clearInterval(tick);
@@ -505,7 +523,7 @@
         S.checked = {}; S.extras = {};
         ui.selDay = null;
         save();
-        if (aiInfo.ai === 'fail') toast('Gemini kullanılamadı, plan yerel tariflerle oluşturuldu. ' + aiInfo.err);
+        if (aiInfo.ai === 'ok' && aiInfo.model !== S.ai.model) toast(`${S.ai.model} yoğundu; menüyü ${aiInfo.model} yazdı.`);
         go(next);
         return;
       }
@@ -1796,6 +1814,9 @@
         if (!Object.keys(v).length) { toast('En az bir ölçüyü cm olarak gir.'); break; }
         (S.meas = S.meas || {})[todayISO()] = v; save(); render(); toast('Ölçüler kaydedildi ✓'); break;
       }
+      case 'prep-retry': { const pp = ui.prep; ui.prep = null; doGenerate(pp.profile, pp.next); break; }
+      case 'prep-local': { const pp = ui.prep; ui.prep = null; doGenerate({ ...pp.profile, _noAI: true }, pp.next); break; }
+      case 'prep-cancel': { ui.prep = null; render(); break; }
       case 'quick': {
         const q = quickList().find((x) => x.id === el.dataset.q); if (!q) break;
         const di = +el.dataset.day; const key = iso(dayDate(di));
